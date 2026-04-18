@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>シューティングゲーム</title>
+<style>
+  body { margin: 0; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; }
+  canvas { display: block; background: #111; border-radius: 8px; touch-action: none; max-width: 100%; }
+  #ui { margin-top: 10px; font-size: 12px; color: #888; font-family: monospace; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="game" width="400" height="580"></canvas>
+<div id="ui">PC: 矢印キーで移動 / スペースで射撃 &nbsp;|&nbsp; スマホ: 左タップで移動 / 右タップで射撃</div>
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+
+let state = "play";
+let score = 0;
+let wave = 1;
+let shootCooldown = 0;
+
+let player = { x: W/2 - 20, y: H - 60, w: 40, h: 20, speed: 5 };
+let bullets = [];
+let enemyBullets = [];
+let enemies = [];
+let particles = [];
+
+let keys = {};
+let touchLeft = false, touchRight = false, touchShoot = false;
+
+function spawnWave(w) {
+  enemies = [];
+  const cols = Math.min(4 + w, 8);
+  const rows = Math.min(1 + Math.floor(w / 2), 4);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      enemies.push({
+        x: 30 + c * Math.floor((W - 60) / cols),
+        y: 40 + r * 40,
+        w: 32, h: 18,
+        dx: 1 + w * 0.2,
+        shootTimer: Math.random() * 120
+      });
+    }
+  }
+}
+spawnWave(wave);
+
+document.addEventListener("keydown", e => {
+  keys[e.key] = true;
+  if ([" ", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) e.preventDefault();
+});
+document.addEventListener("keyup", e => { keys[e.key] = false; });
+
+canvas.addEventListener("touchstart", e => {
+  for (let t of e.changedTouches) {
+    const rx = t.clientX - canvas.getBoundingClientRect().left;
+    const ratio = rx / canvas.offsetWidth;
+    if (ratio < 0.35) touchLeft = true;
+    else if (ratio > 0.65) touchShoot = true;
+    else touchRight = true;
+  }
+  restart();
+}, { passive: true });
+canvas.addEventListener("touchend", () => {
+  touchLeft = false; touchRight = false; touchShoot = false;
+}, { passive: true });
+
+function addParticles(x, y, color) {
+  for (let i = 0; i < 8; i++) {
+    particles.push({
+      x, y,
+      dx: (Math.random() - 0.5) * 4,
+      dy: (Math.random() - 0.5) * 4,
+      life: 20, color
+    });
+  }
+}
+
+function collides(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function update() {
+  if (state !== "play") return;
+
+  if (keys["ArrowLeft"] || touchLeft) player.x -= player.speed;
+  if (keys["ArrowRight"] || touchRight) player.x += player.speed;
+  player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+  shootCooldown--;
+  if ((keys[" "] || touchShoot) && shootCooldown <= 0) {
+    bullets.push({ x: player.x + player.w / 2 - 2, y: player.y, w: 4, h: 12 });
+    shootCooldown = 12;
+  }
+
+  bullets.forEach(b => b.y -= 8);
+  bullets = bullets.filter(b => b.y > -20);
+
+  enemyBullets.forEach(b => b.y += 5);
+  enemyBullets = enemyBullets.filter(b => b.y < H + 20);
+
+  let flip = false;
+  enemies.forEach(e => { if (e.x <= 5 || e.x + e.w >= W - 5) flip = true; });
+  if (flip) enemies.forEach(e => { e.dx *= -1; e.y += 10; });
+
+  enemies.forEach(e => {
+    e.x += e.dx;
+    e.shootTimer--;
+    if (e.shootTimer <= 0) {
+      enemyBullets.push({ x: e.x + e.w / 2 - 2, y: e.y + e.h, w: 4, h: 10 });
+      e.shootTimer = 60 + Math.random() * 80;
+    }
+  });
+
+  for (let bi = bullets.length - 1; bi >= 0; bi--) {
+    for (let ei = enemies.length - 1; ei >= 0; ei--) {
+      if (collides(bullets[bi], enemies[ei])) {
+        addParticles(enemies[ei].x + enemies[ei].w / 2, enemies[ei].y + enemies[ei].h / 2, "#f88");
+        enemies.splice(ei, 1);
+        bullets.splice(bi, 1);
+        score += 10;
+        break;
+      }
+    }
+  }
+
+  for (let b of enemyBullets) {
+    if (collides(b, player)) { state = "gameover"; return; }
+  }
+  for (let e of enemies) {
+    if (e.y + e.h >= player.y) { state = "gameover"; return; }
+  }
+
+  if (enemies.length === 0) { wave++; spawnWave(wave); }
+
+  particles.forEach(p => { p.x += p.dx; p.y += p.dy; p.life--; });
+  particles = particles.filter(p => p.life > 0);
+}
+
+function drawPlayer() {
+  ctx.fillStyle = "#0ff";
+  ctx.beginPath();
+  ctx.moveTo(player.x + player.w / 2, player.y);
+  ctx.lineTo(player.x + player.w, player.y + player.h);
+  ctx.lineTo(player.x, player.y + player.h);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  drawPlayer();
+
+  ctx.fillStyle = "#ff0";
+  bullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+  ctx.fillStyle = "#f80";
+  enemyBullets.forEach(b => ctx.fillRect(b.x, b.y, b.w, b.h));
+
+  enemies.forEach(e => {
+    ctx.fillStyle = "#f44";
+    ctx.fillRect(e.x, e.y, e.w, e.h);
+    ctx.fillStyle = "#f88";
+    ctx.fillRect(e.x + 4, e.y + 2, e.w - 8, 4);
+  });
+
+  particles.forEach(p => {
+    ctx.globalAlpha = p.life / 20;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  });
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 14px monospace";
+  ctx.fillText("SCORE: " + score, 10, 22);
+  ctx.fillText("WAVE: " + wave, W - 85, 22);
+
+  if (state === "gameover") {
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#f44";
+    ctx.font = "bold 36px monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("GAME OVER", W / 2, H / 2 - 20);
+    ctx.fillStyle = "#fff";
+    ctx.font = "16px monospace";
+    ctx.fillText("SCORE: " + score, W / 2, H / 2 + 20);
+    ctx.fillText("タップ / スペースでリスタート", W / 2, H / 2 + 50);
+    ctx.textAlign = "left";
+  }
+}
+
+function restart() {
+  if (state !== "play") {
+    state = "play";
+    score = 0; wave = 1;
+    bullets = []; enemyBullets = []; particles = [];
+    player.x = W / 2 - 20;
+    spawnWave(wave);
+  }
+}
+document.addEventListener("keydown", e => { if (e.key === " ") restart(); });
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
